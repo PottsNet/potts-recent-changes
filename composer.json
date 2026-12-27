@@ -1,0 +1,20 @@
+{
+  "name": "pottsnet/potts-recent-changes",
+  "description": "Manager-only dashboard for reviewing recent webtrees record changes.",
+  "type": "webtrees-module",
+  "authors": [
+    {
+      "name": "Jason Potts"
+    }
+  ],
+  "homepage": "https://github.com/PottsNet/potts-recent-changes",
+  "support": {
+    "issues": "https://github.com/PottsNet/potts-recent-changes/issues"
+  },
+  "require": {
+    "php": ">=8.3"
+  },
+  "conflict": {
+    "fisharebest/webtrees": "<2.2 || >=2.3"
+  }
+}
