@@ -23,7 +23,7 @@ A private dashboard block for webtrees 2.2.x that gives managers and administrat
 
 ## Compatibility
 
-Built for webtrees 2.2.6 and expected to work with the webtrees 2.2.x series.
+Supports webtrees 2.2.x and PHP 8.3 or later. Automated real-webtrees browser tests cover webtrees 2.2.7 and 2.2.8 on SQLite, and webtrees 2.2.8 on MariaDB 10.11. The tests exercise manager-only access, tree isolation, historical snapshot titles, current-record links, filtering and settings.
 
 ## Privacy
 
@@ -31,4 +31,8 @@ The block queries the same change history used by the webtrees Changes log. It r
 
 ## Version
 
-0.1.1 — webtrees 2.2.6 date compatibility fix.
+0.1.2 — historical-record cache fix, module-manager metadata and role verification.
+
+## Licence
+
+GPL-3.0-or-later.
