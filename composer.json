@@ -16,5 +16,6 @@
   },
   "conflict": {
     "fisharebest/webtrees": "<2.2 || >=2.3"
-  }
+  },
+  "license": "GPL-3.0-or-later"
 }
