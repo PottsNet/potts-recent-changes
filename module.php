@@ -32,7 +32,7 @@ return new class extends AbstractModule implements ModuleCustomInterface, Module
     use ModuleCustomTrait;
     use ModuleBlockTrait;
 
-    private const VERSION = '0.1.1';
+    private const VERSION = '0.1.2';
 
     protected int $access_level = Auth::PRIV_NONE;
 
