@@ -1,4 +1,4 @@
-name: Build and publish private module release
+name: Build and publish verified regular module release
 
 on:
   pull_request:
@@ -92,21 +92,26 @@ jobs:
         with:
           name: module-release
           path: dist
-      - name: Publish and verify private release
+      - name: Publish and verify regular release
         shell: bash
         run: |
           set -euo pipefail
-          # Deliberately refuse to publish through this workflow if repository
-          # visibility has changed. The public update feed remains unchanged.
-          test "$(gh repo view --json visibility --jq .visibility)" = PRIVATE
+          # The public update feed is advanced separately after verification.
+          test "$(gh repo view --json visibility --jq .visibility)" = PUBLIC
           (cd dist && sha256sum -c "$ARCHIVE.sha256")
           tag="v$VERSION"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" "dist/$ARCHIVE" "dist/$ARCHIVE.sha256" --target "$GITHUB_SHA" --title "Potts Recent Changes $VERSION" --notes-file RELEASE_NOTES.md --latest
+            digest="$(cut -d ' ' -f 1 "dist/$ARCHIVE.sha256")"
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+            cp RELEASE_NOTES.md release-notes-publish.md
+            printf '\n**Installation ZIP SHA-256:** `%s`\n' "$digest" >> release-notes-publish.md
+            gh release create "$tag" "dist/$ARCHIVE" --target "$GITHUB_SHA" --title "Potts Recent Changes $VERSION" --notes-file release-notes-publish.md --latest
           fi
-          gh release view "$tag" --json isDraft,isPrerelease,tagName,assets | jq -e --arg tag "$tag" --arg archive "$ARCHIVE" '.tagName == $tag and .isDraft == false and .isPrerelease == false and ([.assets[].name] | sort) == ([$archive, ($archive + ".sha256")] | sort)'
+          gh release view "$tag" --json isDraft,isPrerelease,tagName,assets | jq -e --arg tag "$tag" --arg archive "$ARCHIVE" '.tagName == $tag and .isDraft == false and .isPrerelease == false and [.assets[].name] == [$archive]'
           mkdir -p verified
-          gh release download "$tag" --pattern "$ARCHIVE" --pattern "$ARCHIVE.sha256" --dir verified
+          gh release download "$tag" --pattern "$ARCHIVE" --dir verified
+          cp "dist/$ARCHIVE.sha256" verified/
           (cd verified && sha256sum -c "$ARCHIVE.sha256")
           cmp "dist/$ARCHIVE" "verified/$ARCHIVE"
-          cmp "dist/$ARCHIVE.sha256" "verified/$ARCHIVE.sha256"
+          digest="$(cut -d ' ' -f 1 "dist/$ARCHIVE.sha256")"
+          gh release view "$tag" --json body --jq .body | grep -F "$digest"
