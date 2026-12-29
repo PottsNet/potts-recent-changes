@@ -34,6 +34,8 @@ return new class extends AbstractModule implements ModuleCustomInterface, Module
 
     private const VERSION = '0.1.1';
 
+    protected int $access_level = Auth::PRIV_NONE;
+
     private const DEFAULT_DAYS = '30';
     private const DEFAULT_LIMIT = '20';
     private const DEFAULT_ACCEPTED = '1';
@@ -63,7 +65,12 @@ return new class extends AbstractModule implements ModuleCustomInterface, Module
 
     public function customModuleSupportUrl(): string
     {
-        return 'https://github.com/PottsNet';
+        return 'https://github.com/PottsNet/potts-recent-changes/issues';
+    }
+
+    public function customModuleLatestVersionUrl(): string
+    {
+        return 'https://raw.githubusercontent.com/PottsNet/potts-recent-changes/main/latest-version.txt';
     }
 
     public function isEnabledByDefault(): bool
@@ -148,14 +155,18 @@ return new class extends AbstractModule implements ModuleCustomInterface, Module
 
         $rows = [];
         foreach ($query->get() as $change) {
-            $snapshot_gedcom = $change->new_gedcom !== '' ? $change->new_gedcom : $change->old_gedcom;
-            $snapshot = Registry::gedcomRecordFactory()->make($change->xref, $tree, $snapshot_gedcom);
+            // Load the actual current record before examining uncached historical
+            // snapshots. A factory make() with old GEDCOM can otherwise populate
+            // the per-request current-record cache with historical content.
             $current = Registry::gedcomRecordFactory()->make($change->xref, $tree);
+            $old = $this->snapshotRecord($change->xref, $tree, $change->old_gedcom);
+            $new = $this->snapshotRecord($change->xref, $tree, $change->new_gedcom);
+            $snapshot = $new ?? $old;
 
-            if ($snapshot instanceof GedcomRecord && !$snapshot->canShow()) {
-                continue;
-            }
-            if ($current instanceof GedcomRecord && !$current->canShow()) {
+            if (!$snapshot instanceof GedcomRecord || !$snapshot->canShow()
+                || ($change->old_gedcom !== '' && (!$old instanceof GedcomRecord || !$old->canShow()))
+                || ($change->new_gedcom !== '' && (!$new instanceof GedcomRecord || !$new->canShow()))
+                || ($current instanceof GedcomRecord && !$current->canShow())) {
                 continue;
             }
 
@@ -336,6 +347,30 @@ HTML;
         $json_id = json_encode($id, JSON_THROW_ON_ERROR);
 
         return '<script>(function(){const root=document.getElementById(' . $json_id . ');if(!root){return;}const search=root.querySelector(".prc-search");const status=root.querySelector(".prc-status-filter");const rows=Array.from(root.querySelectorAll(".prc-row"));const count=root.querySelector(".prc-visible-count");const apply=function(){const q=(search.value||"").toLowerCase().trim();const s=status.value||"";let visible=0;rows.forEach(function(row){const show=(!q||(row.dataset.search||"").includes(q))&&(!s||row.dataset.status===s);row.hidden=!show;if(show){visible++;}});count.textContent=visible+" of ' . $total . '";};search.addEventListener("input",apply);status.addEventListener("change",apply);apply();})();</script>';
+    }
+
+    /**
+     * Construct a historical record without modifying webtrees' record cache.
+     */
+    private function snapshotRecord(string $xref, Tree $tree, string $gedcom): ?GedcomRecord
+    {
+        if (!preg_match('/^0(?: @[^@\r\n]+@)? ([A-Z_]+)(?:\r?\n|$)/', $gedcom, $match)) {
+            return null;
+        }
+
+        return match ($match[1]) {
+            'INDI' => Registry::individualFactory()->new($xref, $gedcom, null, $tree),
+            'FAM' => Registry::familyFactory()->new($xref, $gedcom, null, $tree),
+            'OBJE' => Registry::mediaFactory()->new($xref, $gedcom, null, $tree),
+            'NOTE' => Registry::noteFactory()->new($xref, $gedcom, null, $tree),
+            'SOUR' => Registry::sourceFactory()->new($xref, $gedcom, null, $tree),
+            'REPO' => Registry::repositoryFactory()->new($xref, $gedcom, null, $tree),
+            'SUBM' => Registry::submitterFactory()->new($xref, $gedcom, null, $tree),
+            'SUBN' => Registry::submissionFactory()->new($xref, $gedcom, null, $tree),
+            '_LOC' => Registry::locationFactory()->new($xref, $gedcom, null, $tree),
+            'HEAD' => Registry::headerFactory()->new($xref, $gedcom, null, $tree),
+            default => null,
+        };
     }
 
     private function formatChangeTime(string $value): string
