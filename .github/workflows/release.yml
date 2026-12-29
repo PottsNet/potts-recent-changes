@@ -1,0 +1,112 @@
+name: Build and publish private module release
+
+on:
+  pull_request:
+    paths:
+      - '.github/release-request.json'
+      - '.github/workflows/release.yml'
+      - 'module.php'
+      - 'composer.json'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'RELEASE_NOTES.md'
+      - 'LICENSE'
+  push:
+    branches: [main]
+    paths:
+      - '.github/release-request.json'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      archive: ${{ steps.build.outputs.archive }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Verify module and package
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l module.php
+          php -l tests/browser/fixture-db.php
+          version="$(jq -er '.version | strings' .github/release-request.json)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(jq -r '.prerelease' .github/release-request.json)" = false
+          for test_version in 2.2.7 2.2.8; do
+            mkdir -p "$RUNNER_TEMP/recent-$test_version"
+            curl --fail --show-error --silent --location --retry 3 "https://github.com/fisharebest/webtrees/releases/download/$test_version/webtrees-$test_version.zip" -o "$RUNNER_TEMP/recent-$test_version/webtrees.zip"
+            unzip -q "$RUNNER_TEMP/recent-$test_version/webtrees.zip" -d "$RUNNER_TEMP/recent-$test_version"
+            php -r 'require $argv[1]; $module = require "module.php"; if (!$module instanceof \Fisharebest\Webtrees\Module\ModuleCustomInterface || !$module instanceof \Fisharebest\Webtrees\Module\ModuleBlockInterface || $module->customModuleVersion() !== $argv[2]) { throw new \RuntimeException("Module loading or version mismatch"); } echo "Loaded module " . $argv[2] . PHP_EOL;' "$RUNNER_TEMP/recent-$test_version/webtrees/vendor/autoload.php" "$version"
+          done
+          grep -F "$version" RELEASE_NOTES.md
+          mkdir -p dist/potts_recent_changes
+          cp module.php composer.json README.md CHANGELOG.md RELEASE_NOTES.md LICENSE dist/potts_recent_changes/
+          printf '%s\n' "$version" > dist/potts_recent_changes/latest-version.txt
+          archive="potts_recent_changes-$version.zip"
+          find dist/potts_recent_changes -exec touch -t 200001010000 {} +
+          (cd dist && TZ=UTC zip -Xqr "$archive" potts_recent_changes && sha256sum "$archive" > "$archive.sha256")
+          python3 - "$version" "$archive" <<'PY'
+          import json, sys, zipfile
+          version, archive = sys.argv[1:]
+          root = 'potts_recent_changes/'
+          expected = {root + name for name in ('module.php','composer.json','README.md','CHANGELOG.md','RELEASE_NOTES.md','LICENSE','latest-version.txt')}
+          with zipfile.ZipFile('dist/' + archive) as z:
+              assert z.testzip() is None
+              assert {n for n in z.namelist() if not n.endswith('/')} == expected
+              assert z.read(root + 'module.php') == open('module.php','rb').read()
+              assert z.read(root + 'latest-version.txt').decode().strip() == version
+              composer = json.loads(z.read(root + 'composer.json'))
+              assert composer['type'] == 'webtrees-module' and composer['license'] == 'GPL-3.0-or-later'
+          PY
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: module-release
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+  publish:
+    needs: verify-and-build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.verify-and-build.outputs.version }}
+      ARCHIVE: ${{ needs.verify-and-build.outputs.archive }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: module-release
+          path: dist
+      - name: Publish and verify private release
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Deliberately refuse to publish through this workflow if repository
+          # visibility has changed. The public update feed remains unchanged.
+          test "$(gh repo view --json visibility --jq .visibility)" = PRIVATE
+          (cd dist && sha256sum -c "$ARCHIVE.sha256")
+          tag="v$VERSION"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "dist/$ARCHIVE" "dist/$ARCHIVE.sha256" --target "$GITHUB_SHA" --title "Potts Recent Changes $VERSION" --notes-file RELEASE_NOTES.md --latest
+          fi
+          gh release view "$tag" --json isDraft,isPrerelease,tagName,assets | jq -e --arg tag "$tag" --arg archive "$ARCHIVE" '.tagName == $tag and .isDraft == false and .isPrerelease == false and ([.assets[].name] | sort) == ([$archive, ($archive + ".sha256")] | sort)'
+          mkdir -p verified
+          gh release download "$tag" --pattern "$ARCHIVE" --pattern "$ARCHIVE.sha256" --dir verified
+          (cd verified && sha256sum -c "$ARCHIVE.sha256")
+          cmp "dist/$ARCHIVE" "verified/$ARCHIVE"
+          cmp "dist/$ARCHIVE.sha256" "verified/$ARCHIVE.sha256"
