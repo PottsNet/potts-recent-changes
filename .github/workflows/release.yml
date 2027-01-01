@@ -41,7 +41,7 @@ jobs:
           version="$(jq -er '.version | strings' .github/release-request.json)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(jq -r '.prerelease' .github/release-request.json)" = false
-          for test_version in 2.2.7 2.2.8; do
+          for test_version in 2.2.7 2.2.8 2.2.9; do
             mkdir -p "$RUNNER_TEMP/recent-$test_version"
             curl --fail --show-error --silent --location --retry 3 "https://github.com/fisharebest/webtrees/releases/download/$test_version/webtrees-$test_version.zip" -o "$RUNNER_TEMP/recent-$test_version/webtrees.zip"
             unzip -q "$RUNNER_TEMP/recent-$test_version/webtrees.zip" -d "$RUNNER_TEMP/recent-$test_version"
